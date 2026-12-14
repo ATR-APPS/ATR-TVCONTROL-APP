@@ -177,7 +177,9 @@ class Shell:
                         line = self.lines.get(timeout=max(0.05, deadline - time.time()))
                         if line is None:
                             raise RuntimeError("la sesión ADB se cerró")
-                        if line == mark:
+                        if line.endswith(mark):   # la salida pudo no terminar en salto de línea
+                            if line[:-len(mark)]:
+                                out.append(line[:-len(mark)])
                             self.last_error = ""
                             return True, "\n".join(out)
                         out.append(line)
@@ -280,7 +282,7 @@ class Keyboard:
         if not ok:
             return {"found": False, "text": "", "password": False}
         dump = "/data/local/tmp/tvc-ui.xml"
-        ok, out = shell.run("uiautomator dump %s >/dev/null 2>&1; cat %s; rm -f %s" % (dump, dump, dump),
+        ok, out = shell.run("uiautomator dump %s >/dev/null 2>&1; cat %s; echo; rm -f %s" % (dump, dump, dump),
                             timeout=12)
         node = None
         if ok:
