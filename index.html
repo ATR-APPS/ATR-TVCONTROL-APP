@@ -224,6 +224,7 @@
       const r = await fetch(base() + path, opt);
       const data = await r.json().catch(() => ({}));
       if (r.status === 401) { showSetup('PIN incorrecto.'); throw new Error('pin'); }
+      if (r.status === 503) { $('dot').className = 'dot off'; $('sub').textContent = data.error || 'La TV no respondió'; }
       return data;
     } finally { clearTimeout(t); }
   }

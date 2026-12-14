@@ -12,6 +12,7 @@ Seguridad:
 import ipaddress
 import json
 import os
+import queue
 import re
 import secrets
 import struct
@@ -72,17 +73,44 @@ def key_bytes(code):
 
 KEY_CMDS = {}  # se llena al detectar el dispositivo de entrada
 
+# Teclas que el sistema de TCL ignora cuando vienen del teclado virtual: se mandan
+# con `input keyevent` (más lento, ~2 s) en segundo plano para no bloquear la sesión.
+SYSTEM_KEYS = {
+    "home": "input keyevent 3 &",     # KEYCODE_HOME
+    "power": "input keyevent 223 &",  # KEYCODE_SLEEP
+}
+
 
 class Shell:
-    """Una sesión `adb shell` persistente: cada orden se escribe en su entrada."""
+    """Una sesión `adb shell` persistente.
+
+    Cada orden se escribe en su entrada seguida de un marcador; se espera a que el
+    marcador vuelva por la salida para confirmar que la orden realmente se ejecutó.
+    """
 
     def __init__(self):
         self.lock = threading.Lock()
         self.proc = None
+        self.lines = None
         self.evdev = None
+        self.count = 0
+        self.last_error = ""
+
+    def _reader(self, proc, lines):
+        for raw in iter(proc.stdout.readline, b""):
+            lines.put(raw.decode("utf-8", "replace").rstrip("\r\n"))
+        lines.put(None)
 
     def _start(self):
+        if self.proc is not None:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
         subprocess.run([ADB, "connect", DEVICE], capture_output=True, timeout=15)
+        state = adb("get-state", timeout=10).stdout.strip()
+        if state != "device":
+            raise RuntimeError("ADB no autorizado (%s): acepta el aviso en la TV" % (state or "sin conexión"))
         if self.evdev is None:
             out = adb("shell", "getevent -pl", timeout=15).stdout
             m = re.search(r'add device \d+: (\S+)\s+name:\s+"sim-kb"', out)
@@ -93,27 +121,57 @@ class Shell:
                 KEY_CMDS[name] = "printf '%s' > %s" % (key_bytes(code), self.evdev)
         self.proc = subprocess.Popen(
             [ADB, "-s", DEVICE, "shell"],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+        self.lines = queue.Queue()
+        threading.Thread(target=self._reader, args=(self.proc, self.lines), daemon=True).start()
 
-    def run(self, cmd):
+    def run(self, cmd, timeout=4):
+        """Ejecuta una orden y espera su confirmación. Devuelve (ok, salida_o_error)."""
         with self.lock:
+            error = ""
             for _ in range(2):
                 try:
                     if self.proc is None or self.proc.poll() is not None:
                         self._start()
-                    self.proc.stdin.write((cmd + "\n").encode())
+                    while not self.lines.empty():
+                        self.lines.get_nowait()
+                    self.count += 1
+                    mark = "__fin%d__" % self.count
+                    self.proc.stdin.write(("%s 2>&1; echo %s\n" % (cmd, mark)).encode())
                     self.proc.stdin.flush()
-                    return True
-                except Exception:
+                    out, deadline = [], time.time() + timeout
+                    while True:
+                        line = self.lines.get(timeout=max(0.05, deadline - time.time()))
+                        if line is None:
+                            raise RuntimeError("la sesión ADB se cerró")
+                        if line == mark:
+                            self.last_error = ""
+                            return True, "\n".join(out)
+                        out.append(line)
+                except queue.Empty:
+                    error = "la TV no respondió a tiempo"
                     self.proc = None
-            return False
+                except Exception as e:
+                    error = str(e)
+                    self.proc = None
+            self.last_error = error
+            return False, error
 
     def key(self, name):
+        if name in SYSTEM_KEYS:
+            return self.run(SYSTEM_KEYS[name])
         if not KEY_CMDS:
-            self.run(":")  # fuerza la detección del dispositivo
+            ok, err = self.run(":")  # fuerza la detección del dispositivo
+            if not ok:
+                return False, err
         cmd = KEY_CMDS.get(name)
-        return bool(cmd) and self.run(cmd)
+        if not cmd:
+            return False, "tecla desconocida"
+        ok, out = self.run(cmd)
+        if ok and out.strip():  # printf no imprime nada si todo salió bien
+            return False, out.strip()
+        return ok, ("" if ok else out)
 
 
 shell = Shell()
@@ -131,15 +189,15 @@ def current_status():
     now = time.time()
     if now - status_cache["t"] < 3 and status_cache["data"]:
         return status_cache["data"]
-    data = {"adb": False, "app": None}
-    try:
-        out = adb("shell", "dumpsys window windows | grep -m1 mCurrentFocus", timeout=6).stdout
-        data["adb"] = True
+    data = {"adb": False, "app": None, "error": ""}
+    ok, out = shell.run("dumpsys window windows | grep -m1 mCurrentFocus", timeout=6)
+    data["adb"] = ok
+    if ok:
         m = re.search(r"u0 ([\w.]+)/", out)
         if m:
             data["app"] = APP_NAMES.get(m.group(1), m.group(1))
-    except Exception:
-        pass
+    else:
+        data["error"] = out
     status_cache.update(t=now, data=data)
     return data
 
@@ -237,13 +295,15 @@ class Handler(BaseHTTPRequestHandler):
         data = self._body()
         path = self.path.split("?")[0]
         if path == "/api/key" and data.get("key") in KEYS:
-            return self._json(200, {"ok": shell.key(data["key"])})
+            ok, err = shell.key(data["key"])
+            return self._json(200 if ok else 503, {"ok": ok, "error": err})
         if path == "/api/app" and data.get("app") in APPS:
-            ok = shell.run("am start -n " + APPS[data["app"]])
+            ok, out = shell.run("am start -n " + APPS[data["app"]], timeout=10)
             status_cache["t"] = 0
-            return self._json(200, {"ok": ok})
+            return self._json(200 if ok else 503, {"ok": ok, "error": "" if ok else out})
         if path == "/api/text" and isinstance(data.get("text"), str):
-            return self._json(200, {"ok": shell.run(text_cmd(data["text"]))})
+            ok, out = shell.run(text_cmd(data["text"]), timeout=10)
+            return self._json(200 if ok else 503, {"ok": ok, "error": "" if ok else out})
         self._json(400, {"error": "orden no válida"})
 
 
