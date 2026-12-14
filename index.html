@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Control TV">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Control TV</title>
+<style>
+  :root {
+    --bg: #000;
+    --surface: #121212;
+    --surface-2: #1c1c1e;
+    --line: #2a2a2d;
+    --text: #f2f2f2;
+    --muted: #8a8a8f;
+    --ok: #34c759;
+    --bad: #ff453a;
+    --radius: 22px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 16px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; overscroll-behavior: none; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation; }
+  main { max-width: 440px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 22px);
+    display: flex; flex-direction: column; gap: 18px; min-height: 100%; }
+
+  /* Encabezado */
+  header { display: flex; align-items: center; gap: 10px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; transition: background .3s; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  .dot.off { background: var(--bad); }
+  .title { flex: 1; min-width: 0; }
+  .title b { display: block; font-size: 17px; }
+  .title span { display: block; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-btn { width: 42px; height: 42px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; }
+  .icon-btn svg { width: 20px; height: 20px; }
+  .power { color: var(--bad); }
+
+  /* Apps */
+  .apps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .app { height: 64px; border-radius: 16px; font-weight: 800; font-size: 18px; letter-spacing: .3px; transition: transform .1s; }
+  .app:active { transform: scale(.96); }
+  .disney { background: linear-gradient(160deg, #0b2a3c 20%, #0aa3b5 120%); color: #fff; }
+  .netflix { background: #fff; color: #e50914; letter-spacing: 1px; }
+  .prime { background: #0a7aff; color: #fff; }
+  .youtube { background: #f2f2f2; color: #111; }
+  .youtube::before { content: "▶"; display: inline-block; background: #ff0000; color: #fff; font-size: 11px;
+    padding: 3px 7px; border-radius: 6px; margin-right: 6px; vertical-align: 2px; }
+
+  /* Selector de modo */
+  .seg { display: flex; background: var(--surface); border-radius: 12px; padding: 3px; }
+  .seg button { flex: 1; padding: 8px; border-radius: 9px; font-size: 14px; color: var(--muted); }
+  .seg button.active { background: var(--surface-2); color: var(--text); }
+
+  /* D-pad */
+  .pad-wrap { display: grid; place-items: center; }
+  .dpad { position: relative; width: min(78vw, 300px); aspect-ratio: 1; border-radius: 50%; background: var(--surface);
+    border: 1px solid var(--line); }
+  .dpad .arrow { position: absolute; width: 34%; height: 34%; display: grid; place-items: center; color: var(--muted); border-radius: 50%; }
+  .dpad .arrow svg { width: 28px; height: 28px; }
+  .dpad .arrow:active, .dpad .arrow.pressed { color: var(--text); background: rgba(255,255,255,.06); }
+  .a-up { top: 0; left: 33%; } .a-down { bottom: 0; left: 33%; }
+  .a-left { left: 0; top: 33%; } .a-right { right: 0; top: 33%; }
+  .ok { position: absolute; inset: 31%; border-radius: 50%; background: var(--surface-2); font-weight: 700; font-size: 18px;
+    border: 1px solid var(--line); transition: transform .1s; }
+  .ok:active { transform: scale(.94); background: #2a2a2e; }
+
+  .touchpad { width: 100%; height: min(78vw, 300px); border-radius: var(--radius); background: var(--surface);
+    border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); font-size: 14px;
+    text-align: center; touch-action: none; position: relative; overflow: hidden; }
+  .touchpad .ripple { position: absolute; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%;
+    background: rgba(255,255,255,.18); pointer-events: none; animation: rip .35s ease-out forwards; }
+  @keyframes rip { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+
+  /* Filas de botones */
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+  .btn { height: 56px; border-radius: 16px; background: var(--surface); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--muted); transition: transform .1s; }
+  .btn svg { width: 22px; height: 22px; color: var(--text); }
+  .btn:active { transform: scale(.95); background: var(--surface-2); }
+  .vol { display: grid; grid-template-columns: 1fr 1fr 1fr; background: var(--surface); border-radius: 16px; }
+  .vol .btn { background: none; }
+
+  /* Teclado */
+  .kbd { display: flex; gap: 8px; }
+  .kbd input { flex: 1; min-width: 0; height: 48px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface);
+    color: var(--text); padding: 0 14px; font-size: 16px; outline: none; -webkit-user-select: text; user-select: text; }
+  .kbd input:focus { border-color: #555; }
+  .kbd .btn { height: 48px; width: 52px; flex: none; }
+
+  /* Hojas modales */
+  .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    display: none; align-items: flex-end; justify-content: center; z-index: 10; }
+  .sheet.show { display: flex; }
+  .card { width: 100%; max-width: 440px; background: var(--surface); border-radius: 26px 26px 0 0;
+    padding: 24px 22px calc(env(safe-area-inset-bottom) + 24px); display: flex; flex-direction: column; gap: 14px; }
+  .card h2 { margin: 0; font-size: 20px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+  .card label { font-size: 13px; color: var(--muted); }
+  .card input { width: 100%; height: 50px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg);
+    color: var(--text); padding: 0 14px; font-size: 18px; margin-top: 6px; outline: none; }
+  .primary { height: 52px; border-radius: 14px; background: var(--text); color: #000; font-weight: 700; display: grid;
+    place-items: center; text-decoration: none; }
+  .secondary { height: 48px; border-radius: 14px; background: var(--surface-2); display: grid; place-items: center;
+    color: var(--text); text-decoration: none; }
+  .err { color: var(--bad); font-size: 14px; min-height: 18px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <span class="dot" id="dot"></span>
+    <div class="title"><b>TV dormitorio</b><span id="sub">Conectando…</span></div>
+    <button class="icon-btn" id="settingsBtn" aria-label="Ajustes">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+    <button class="icon-btn power" data-key="power" aria-label="Apagar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+    </button>
+  </header>
+
+  <section class="apps">
+    <button class="app disney" data-app="disney">Disney+</button>
+    <button class="app netflix" data-app="netflix">NETFLIX</button>
+    <button class="app prime" data-app="prime">prime video</button>
+    <button class="app youtube" data-app="youtube">YouTube</button>
+  </section>
+
+  <div class="seg">
+    <button id="modeButtons" class="active">Botones</button>
+    <button id="modeTouch">Touchpad</button>
+  </div>
+
+  <section class="pad-wrap" id="dpadView">
+    <div class="dpad">
+      <button class="arrow a-up" data-key="up" data-repeat aria-label="Arriba"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+      <button class="arrow a-down" data-key="down" data-repeat aria-label="Abajo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <button class="arrow a-left" data-key="left" data-repeat aria-label="Izquierda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="arrow a-right" data-key="right" data-repeat aria-label="Derecha"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button class="ok" data-key="ok">OK</button>
+    </div>
+  </section>
+
+  <section class="touchpad hidden" id="touchView">Desliza para moverte<br>Toca para seleccionar</section>
+
+  <section class="row">
+    <button class="btn" data-key="back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>Atrás</button>
+    <button class="btn" data-key="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</button>
+    <button class="btn" data-key="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menú</button>
+  </section>
+
+  <section class="row">
+    <button class="btn" data-key="rewind"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 6v12l-8.5-6zM21 6v12l-8.5-6z"/></svg>Atrasar</button>
+    <button class="btn" data-key="playpause"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 5l9 7-9 7z"/><rect x="15" y="5" width="2.5" height="14" rx="1"/><rect x="19" y="5" width="2.5" height="14" rx="1"/></svg>Pausa</button>
+    <button class="btn" data-key="forward"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 6v12l8.5-6zM3 6v12l8.5-6z"/></svg>Adelantar</button>
+  </section>
+
+  <section class="vol">
+    <button class="btn" data-key="voldown" data-repeat><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14"/></svg>Volumen</button>
+    <button class="btn" data-key="mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>Silencio</button>
+    <button class="btn" data-key="volup" data-repeat><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Volumen</button>
+  </section>
+
+  <form class="kbd" id="kbdForm" autocomplete="off">
+    <input id="kbdInput" type="text" placeholder="Escribir en la TV…" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <button class="btn" type="button" data-key="del" data-repeat aria-label="Borrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M17 9l-5 6M12 9l5 6"/></svg></button>
+  </form>
+</main>
+
+<!-- PIN / ajustes -->
+<div class="sheet" id="setupSheet">
+  <form class="card" id="setupForm">
+    <h2>Conectar con tu TV</h2>
+    <p>Escribe el PIN de 6 dígitos que aparece en la TV. Tu teléfono tiene que estar en el mismo Wi-Fi que la TV.</p>
+    <label>PIN<input id="pinInput" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="000000"></label>
+    <label id="ipLabel">IP de la TV<input id="ipInput" inputmode="decimal" placeholder="192.168.1.78"></label>
+    <div class="err" id="setupErr"></div>
+    <button class="primary" type="submit">Guardar</button>
+    <button class="secondary hidden" type="button" id="closeSetup">Cancelar</button>
+  </form>
+</div>
+
+<!-- Sin conexión -->
+<div class="sheet" id="offlineSheet">
+  <div class="card">
+    <h2>No encuentro la TV</h2>
+    <p id="offlineMsg">Revisa que tu teléfono esté conectado al mismo Wi-Fi que la TV y que la TV esté encendida.</p>
+    <a class="primary" id="localLink" href="#">Abrir el control desde la red local</a>
+    <button class="secondary" id="retryBtn">Reintentar</button>
+    <button class="secondary" id="offlineSettings">Cambiar IP o PIN</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const PORT = 8765;
+  const isLocal = location.protocol === 'http:';   // servido por el puente dentro de la TV
+  const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const cfg = Object.assign({ ip: '192.168.1.78', pin: '', mode: 'buttons' },
+    JSON.parse(localStorage.getItem('controltv') || '{}'));
+  const save = () => localStorage.setItem('controltv', JSON.stringify(cfg));
+  const $ = (id) => document.getElementById(id);
+
+  const base = () => isLocal ? '' : `http://${cfg.ip}:${PORT}`;
+  let online = false;
+
+  async function api(path, body) {
+    const opt = { method: body ? 'POST' : 'GET', headers: { 'X-PIN': cfg.pin }, cache: 'no-store' };
+    if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    if (!isLocal) opt.targetAddressSpace = 'local';   // permiso de "red local" en Chrome
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 4000);
+    opt.signal = ctrl.signal;
+    try {
+      const r = await fetch(base() + path, opt);
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 401) { showSetup('PIN incorrecto.'); throw new Error('pin'); }
+      return data;
+    } finally { clearTimeout(t); }
+  }
+
+  function setOnline(state, text) {
+    online = state;
+    $('dot').className = 'dot ' + (state ? 'on' : 'off');
+    $('sub').textContent = text;
+  }
+
+  // ---- conexión ----
+  async function connect() {
+    $('sub').textContent = 'Conectando…';
+    try {
+      const r = await api('/api/ping');
+      $('offlineSheet').classList.remove('show');
+      if (!r.auth) return showSetup(cfg.pin ? 'PIN incorrecto.' : '');
+      setOnline(true, 'Conectado');
+      refreshStatus();
+    } catch (e) {
+      if (e.message === 'pin') return;
+      setOnline(false, 'Sin conexión');
+      showOffline();
+    }
+  }
+
+  async function refreshStatus() {
+    if (!online || document.hidden) return;
+    try {
+      const s = await api('/api/status');
+      setOnline(true, s.app ? `Abierto: ${s.app}` : 'Conectado');
+    } catch { setOnline(false, 'Sin conexión'); }
+  }
+  setInterval(refreshStatus, 6000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) connect(); });
+
+  function showOffline() {
+    const local = `http://${cfg.ip}:${PORT}/`;
+    $('localLink').href = local;
+    $('localLink').classList.toggle('hidden', isLocal);
+    $('offlineMsg').textContent = isLocal
+      ? 'Revisa que tu teléfono esté en el mismo Wi-Fi que la TV y que la TV esté encendida.'
+      : isApple
+        ? 'En iPhone, el navegador no deja que esta página hable directo con la TV. Ábrelo desde tu red local (mismo Wi-Fi) y, ya abierto, usa "Agregar a inicio".'
+        : 'Revisa que estés en el mismo Wi-Fi que la TV. Si Chrome pregunta por acceso a "dispositivos de tu red local", acepta. Si no funciona, ábrelo desde la red local.';
+    $('offlineSheet').classList.add('show');
+  }
+
+  function showSetup(msg) {
+    $('setupErr').textContent = msg || '';
+    $('pinInput').value = cfg.pin;
+    $('ipInput').value = cfg.ip;
+    $('ipLabel').classList.toggle('hidden', isLocal);
+    $('closeSetup').classList.toggle('hidden', !cfg.pin);
+    $('offlineSheet').classList.remove('show');
+    $('setupSheet').classList.add('show');
+    setTimeout(() => $('pinInput').focus(), 50);
+  }
+
+  $('setupForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const pin = $('pinInput').value.trim();
+    if (!/^\d{6}$/.test(pin)) { $('setupErr').textContent = 'El PIN tiene 6 dígitos.'; return; }
+    cfg.pin = pin;
+    if (!isLocal) cfg.ip = $('ipInput').value.trim() || cfg.ip;
+    save();
+    $('setupSheet').classList.remove('show');
+    connect();
+  });
+  $('closeSetup').onclick = () => $('setupSheet').classList.remove('show');
+  $('settingsBtn').onclick = () => showSetup('');
+  $('retryBtn').onclick = connect;
+  $('offlineSettings').onclick = () => showSetup('');
+
+  // ---- envío de teclas ----
+  const buzz = () => navigator.vibrate && navigator.vibrate(12);
+  function send(key) {
+    buzz();
+    api('/api/key', { key }).catch(() => setOnline(false, 'Sin conexión'));
+  }
+
+  document.querySelectorAll('[data-key]').forEach((el) => {
+    const key = el.dataset.key;
+    if (!('repeat' in el.dataset)) { el.addEventListener('click', () => send(key)); return; }
+    let delay, timer;
+    const stop = () => { clearTimeout(delay); clearInterval(timer); el.classList.remove('pressed'); };
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      el.classList.add('pressed');
+      send(key);
+      delay = setTimeout(() => { timer = setInterval(() => send(key), 170); }, 420);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => el.addEventListener(ev, stop));
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  });
+
+  document.querySelectorAll('[data-app]').forEach((el) =>
+    el.addEventListener('click', () => {
+      buzz();
+      api('/api/app', { app: el.dataset.app }).then(() => setTimeout(refreshStatus, 2500)).catch(() => {});
+    }));
+
+  $('kbdForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('kbdInput').value;
+    if (!text) return send('enter');
+    buzz();
+    api('/api/text', { text }).catch(() => {});
+    $('kbdInput').value = '';
+  });
+
+  // ---- modo touchpad ----
+  function setMode(mode) {
+    cfg.mode = mode; save();
+    $('modeButtons').classList.toggle('active', mode === 'buttons');
+    $('modeTouch').classList.toggle('active', mode === 'touch');
+    $('dpadView').classList.toggle('hidden', mode !== 'buttons');
+    $('touchView').classList.toggle('hidden', mode !== 'touch');
+  }
+  $('modeButtons').onclick = () => setMode('buttons');
+  $('modeTouch').onclick = () => setMode('touch');
+  setMode(cfg.mode);
+
+  const pad = $('touchView');
+  let sx = 0, sy = 0, lastX = 0, lastY = 0, moved = false;
+  const STEP = 45;   // píxeles de deslizamiento por cada paso
+  pad.addEventListener('pointerdown', (e) => {
+    pad.setPointerCapture(e.pointerId);
+    sx = lastX = e.clientX; sy = lastY = e.clientY; moved = false;
+  });
+  pad.addEventListener('pointermove', (e) => {
+    if (!pad.hasPointerCapture(e.pointerId)) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    if (Math.abs(dx) >= STEP || Math.abs(dy) >= STEP) {
+      if (Math.abs(dx) > Math.abs(dy)) send(dx > 0 ? 'right' : 'left'); else send(dy > 0 ? 'down' : 'up');
+      lastX = e.clientX; lastY = e.clientY; moved = true;
+    }
+  });
+  pad.addEventListener('pointerup', (e) => {
+    if (!moved && Math.hypot(e.clientX - sx, e.clientY - sy) < 12) {
+      const r = pad.getBoundingClientRect();
+      const dot = document.createElement('span');
+      dot.className = 'ripple';
+      dot.style.left = (e.clientX - r.left) + 'px'; dot.style.top = (e.clientY - r.top) + 'px';
+      pad.appendChild(dot); setTimeout(() => dot.remove(), 400);
+      send('ok');
+    }
+  });
+
+  // ---- inicio ----
+  if (!cfg.pin) showSetup(''); else connect();
+})();
+</script>
+</body>
+</html>
