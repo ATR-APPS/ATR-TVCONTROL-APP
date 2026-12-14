@@ -9,6 +9,7 @@ Seguridad:
   - Cada orden requiere el PIN que se genera al instalar.
   - Solo ejecuta acciones de una lista fija: nunca comandos arbitrarios.
 """
+import html
 import ipaddress
 import json
 import os
@@ -262,6 +263,42 @@ class Keyboard:
             return True, ""
         return shell.run("; ".join(cmds), timeout=10)
 
+    def _press(self, *codes):
+        """Pulsa en el teclado de escritura; varios códigos = combinación (Ctrl+A)."""
+        syn = _ev(0, 0, 0)
+        data = b"".join(_ev(1, c, 1) + syn for c in codes)
+        data += b"".join(_ev(1, c, 0) + syn for c in reversed(codes))
+        return "printf '%s' > %s" % ("".join("\\%03o" % b for b in data), shell.typedev)
+
+    def read_field(self):
+        """Texto del recuadro donde está la TV, para que el teléfono lo continúe.
+
+        Deja el cursor al final. Si es una contraseña (no se puede leer), la borra.
+        Devuelve {"found": bool, "text": str, "password": bool}.
+        """
+        ok, err = shell.ensure_device()
+        if not ok:
+            return {"found": False, "text": "", "password": False}
+        dump = "/data/local/tmp/tvc-ui.xml"
+        ok, out = shell.run("uiautomator dump %s >/dev/null 2>&1; cat %s; rm -f %s" % (dump, dump, dump),
+                            timeout=12)
+        node = None
+        if ok:
+            for m in re.finditer(r"<node [^>]*>", out):
+                tag = m.group(0)
+                if 'focused="true"' in tag and "EditText" in tag:
+                    node = tag
+                    break
+        if not node:
+            return {"found": False, "text": "", "password": False}
+        password = 'password="true"' in node
+        text = html.unescape(re.search(r' text="([^"]*)"', node).group(1)) if not password else ""
+        if password:
+            shell.run("%s; %s" % (self._press(29, 30), self._press(14)))   # Ctrl+A, borrar
+        else:
+            shell.run(self._press(107))                                     # Fin
+        return {"found": True, "text": text, "password": password}
+
     def _watchdog(self):
         while True:
             time.sleep(10)
@@ -392,7 +429,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/kbd" and isinstance(data.get("on"), bool):
             ok, out = keyboard.on() if data["on"] else keyboard.off()
             status_cache["t"] = 0
-            return self._json(200 if ok else 503, {"ok": ok, "error": "" if ok else out})
+            reply = {"ok": ok, "error": "" if ok else out}
+            if ok and data["on"] and data.get("read"):
+                reply["field"] = keyboard.read_field()
+            return self._json(200 if ok else 503, reply)
         if path == "/api/app" and data.get("app") in APPS:
             ok, out = shell.run("am start -n " + APPS[data["app"]], timeout=10)
             status_cache["t"] = 0
