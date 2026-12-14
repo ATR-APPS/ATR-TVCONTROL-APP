@@ -181,7 +181,7 @@
 <div class="sheet" id="kbdSheet">
   <form class="card" id="kbdForm" autocomplete="off">
     <h2>Escribiendo en la TV</h2>
-    <p>Lo que escribas aparece en la TV mientras escribes. Sin acentos ni ñ.</p>
+    <p id="kbdHint">Lo que escribas aparece en la TV mientras escribes. Sin acentos ni ñ.</p>
     <input id="kbdInput" type="text" placeholder="Toca aquí para escribir" enterkeyhint="search"
       autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
     <div class="row">
@@ -229,12 +229,12 @@
   const base = () => isLocal ? '' : `http://${cfg.ip}:${PORT}`;
   let online = false;
 
-  async function api(path, body) {
+  async function api(path, body, wait = 4000) {
     const opt = { method: body ? 'POST' : 'GET', headers: { 'X-PIN': cfg.pin }, cache: 'no-store' };
     if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     if (!isLocal) opt.targetAddressSpace = 'local';   // permiso de "red local" en Chrome
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 4000);
+    const t = setTimeout(() => ctrl.abort(), wait);
     opt.signal = ctrl.signal;
     try {
       const r = await fetch(base() + path, opt);
@@ -348,11 +348,12 @@
   const kbd = $('kbdInput');
   let sent = '';                 // lo que la TV ya tiene escrito desde que se abrió el panel
   let queue = Promise.resolve();
-  let kbdOpen = false, kbdDismissed = false;
+  let kbdOpen = false, kbdDismissed = false, kbdLoading = false;
   const plain = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '');
   const enqueue = (fn) => (queue = queue.then(fn).catch(() => {}));
 
   function syncText() {
+    if (kbdLoading) return;   // se envía al terminar de leer el texto de la TV
     const now = plain(kbd.value);
     let i = 0;
     while (i < now.length && i < sent.length && now[i] === sent[i]) i++;
@@ -366,9 +367,21 @@
   function openKbd(auto) {
     if (kbdOpen) return;
     kbdOpen = true; sent = ''; kbd.value = '';
+    kbdLoading = true; kbd.placeholder = 'Leyendo el texto de la TV…';
     $('kbdSheet').classList.add('show');
-    enqueue(() => api('/api/kbd', { on: true }));
-    if (!auto) setTimeout(() => kbd.focus(), 50);
+    if (!auto) kbd.focus();   // abre el teclado del teléfono desde el toque
+    // Trae lo que ya está escrito en la TV para continuar desde ahí (deja el cursor al final).
+    enqueue(() => api('/api/kbd', { on: true, read: true }, 15000).then((r) => {
+      const f = (r && r.field) || {};
+      sent = plain(f.text || '');
+      kbd.value = sent + kbd.value;   // lo que hayas escrito mientras cargaba va después
+      $('kbdHint').textContent = f.password
+        ? 'Es una contraseña: la TV no deja leerla, así que se borró para escribirla de nuevo.'
+        : 'Lo que escribas aparece en la TV mientras escribes. Sin acentos ni ñ.';
+    }).finally(() => {
+      kbdLoading = false; kbd.placeholder = 'Toca aquí para escribir';
+      syncText();
+    }));
   }
   function closeKbd() {
     kbdOpen = false; kbd.blur();
