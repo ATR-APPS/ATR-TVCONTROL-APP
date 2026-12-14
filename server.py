@@ -19,6 +19,7 @@ import struct
 import subprocess
 import threading
 import time
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +34,7 @@ with open(os.path.join(BASE_DIR, "pin")) as f:
 # Códigos de tecla de Linux (input-event-codes.h) que Android traduce con Generic.kl
 KEYS = {
     "up": 103, "down": 108, "left": 105, "right": 106,
-    "ok": 353,            # KEY_SELECT  -> DPAD_CENTER
+    "ok": 28,             # KEY_ENTER: la TV ignora KEY_SELECT del teclado virtual
     "back": 158,          # KEY_BACK
     "home": 172,          # KEY_HOMEPAGE -> HOME
     "menu": 139,          # KEY_MENU
@@ -60,14 +61,39 @@ APP_NAMES = {
 }
 
 
+TV_IME = "com.tcl.inputmethod.international/.T_IME"
+
+# Carácter -> (tecla de Linux, con Shift). Distribución US: mientras se escribe desde el
+# teléfono se desactiva el teclado de TCL, que reinterpreta las teclas en español.
+CHARS = {" ": (57, False)}
+for _row, _start in (("1234567890", 2), ("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
+    for _i, _ch in enumerate(_row):
+        CHARS[_ch] = (_start + _i, False)
+        if _ch.isalpha():
+            CHARS[_ch.upper()] = (_start + _i, True)
+for _ch, _code in zip("!@#$%^&*()", range(2, 12)):
+    CHARS[_ch] = (_code, True)
+for _plain, _shifted, _code in (("-", "_", 12), ("=", "+", 13), ("[", "{", 26), ("]", "}", 27),
+                                (";", ":", 39), ("'", '"', 40), ("`", "~", 41), ("\\", "|", 43),
+                                (",", "<", 51), (".", ">", 52), ("/", "?", 53)):
+    CHARS[_plain] = (_code, False)
+    CHARS[_shifted] = (_code, True)
+
+
 def adb(*args, timeout=10):
     return subprocess.run([ADB, "-s", DEVICE, *args], capture_output=True, text=True, timeout=timeout)
 
 
-def key_bytes(code):
-    """4 eventos input_event de 32 bits: tecla abajo, sync, tecla arriba, sync."""
-    ev = lambda t, c, v: struct.pack("<IIHHi", 0, 0, t, c, v)
-    data = ev(1, code, 1) + ev(0, 0, 0) + ev(1, code, 0) + ev(0, 0, 0)
+def _ev(t, c, v):
+    return struct.pack("<IIHHi", 0, 0, t, c, v)
+
+
+def key_bytes(code, shift=False):
+    """Eventos input_event de 32 bits: (Shift abajo), tecla abajo/arriba, (Shift arriba), con sync."""
+    syn = _ev(0, 0, 0)
+    data = _ev(1, code, 1) + syn + _ev(1, code, 0) + syn
+    if shift:
+        data = _ev(1, 42, 1) + syn + data + _ev(1, 42, 0) + syn
     return "".join("\\%03o" % b for b in data)
 
 
@@ -158,17 +184,23 @@ class Shell:
             self.last_error = error
             return False, error
 
-    def key(self, name):
-        if name in SYSTEM_KEYS:
-            return self.run(SYSTEM_KEYS[name])
-        if not KEY_CMDS:
+    def ensure_device(self):
+        if self.evdev is None:
             ok, err = self.run(":")  # fuerza la detección del dispositivo
             if not ok:
                 return False, err
+        return True, ""
+
+    def key(self, name, times=1):
+        if name in SYSTEM_KEYS:
+            return self.run(SYSTEM_KEYS[name])
+        ok, err = self.ensure_device()
+        if not ok:
+            return False, err
         cmd = KEY_CMDS.get(name)
         if not cmd:
             return False, "tecla desconocida"
-        ok, out = self.run(cmd)
+        ok, out = self.run("; ".join([cmd] * max(1, min(int(times), 60))))
         if ok and out.strip():  # printf no imprime nada si todo salió bien
             return False, out.strip()
         return ok, ("" if ok else out)
@@ -179,23 +211,75 @@ fails = {}  # ip -> (intentos, bloqueado_hasta)
 status_cache = {"t": 0, "data": None}
 
 
-def text_cmd(text):
-    text = "".join(ch for ch in text if 32 <= ord(ch) < 127)[:200]
-    text = text.replace("%", "").replace(" ", "%s").replace("'", "'\\''")
-    return "input text '%s'" % text
+class Keyboard:
+    """Modo teclado: desactiva el teclado de TCL mientras se escribe desde el teléfono."""
+
+    IDLE_LIMIT = 120  # segundos sin escribir antes de restaurar el teclado de la TV
+
+    def __init__(self):
+        self.active = False
+        self.last = 0.0
+        self.lock = threading.Lock()
+        threading.Thread(target=self._watchdog, daemon=True).start()
+
+    def on(self):
+        with self.lock:
+            self.last = time.time()
+            if self.active:
+                return True, ""
+            ok, out = shell.run("ime disable %s" % TV_IME, timeout=10)
+            self.active = ok
+            return ok, out
+
+    def off(self):
+        with self.lock:
+            ok, out = shell.run("ime enable %s; ime set %s" % (TV_IME, TV_IME), timeout=15)
+            if ok:
+                self.active = False
+            return ok, out
+
+    def type(self, text):
+        ok, err = self.on()
+        if not ok:
+            return False, err
+        ok, err = shell.ensure_device()
+        if not ok:
+            return False, err
+        # Quita acentos (á -> a, ñ -> n): la distribución US no los tiene.
+        text = unicodedata.normalize("NFD", text)
+        text = "".join(ch for ch in text if not unicodedata.combining(ch))[:200]
+        cmds = []
+        for ch in text:
+            if ch in CHARS:
+                code, shift = CHARS[ch]
+                cmds.append("printf '%s' > %s" % (key_bytes(code, shift), shell.evdev))
+        if not cmds:
+            return True, ""
+        return shell.run("; ".join(cmds), timeout=10)
+
+    def _watchdog(self):
+        while True:
+            time.sleep(10)
+            if self.active and time.time() - self.last > self.IDLE_LIMIT:
+                self.off()
+
+
+keyboard = Keyboard()
 
 
 def current_status():
     now = time.time()
     if now - status_cache["t"] < 3 and status_cache["data"]:
         return status_cache["data"]
-    data = {"adb": False, "app": None, "error": ""}
-    ok, out = shell.run("dumpsys window windows | grep -m1 mCurrentFocus", timeout=6)
+    data = {"adb": False, "app": None, "error": "", "keyboard": False, "kbdMode": keyboard.active}
+    ok, out = shell.run("dumpsys window windows | grep -m1 mCurrentFocus; "
+                        "dumpsys input_method | grep -m1 -o 'mInputShown=[a-z]*'", timeout=6)
     data["adb"] = ok
     if ok:
         m = re.search(r"u0 ([\w.]+)/", out)
         if m:
             data["app"] = APP_NAMES.get(m.group(1), m.group(1))
+        data["keyboard"] = "mInputShown=true" in out
     else:
         data["error"] = out
     status_cache.update(t=now, data=data)
@@ -295,18 +379,27 @@ class Handler(BaseHTTPRequestHandler):
         data = self._body()
         path = self.path.split("?")[0]
         if path == "/api/key" and data.get("key") in KEYS:
-            ok, err = shell.key(data["key"])
+            times = data.get("times", 1)
+            ok, err = shell.key(data["key"], times if isinstance(times, int) else 1)
+            if keyboard.active:
+                keyboard.last = time.time()
             return self._json(200 if ok else 503, {"ok": ok, "error": err})
+        if path == "/api/kbd" and isinstance(data.get("on"), bool):
+            ok, out = keyboard.on() if data["on"] else keyboard.off()
+            status_cache["t"] = 0
+            return self._json(200 if ok else 503, {"ok": ok, "error": "" if ok else out})
         if path == "/api/app" and data.get("app") in APPS:
             ok, out = shell.run("am start -n " + APPS[data["app"]], timeout=10)
             status_cache["t"] = 0
             return self._json(200 if ok else 503, {"ok": ok, "error": "" if ok else out})
-        if path == "/api/text" and isinstance(data.get("text"), str):
-            ok, out = shell.run(text_cmd(data["text"]), timeout=10)
+        if path in ("/api/type", "/api/text") and isinstance(data.get("text"), str):
+            ok, out = keyboard.type(data["text"])
             return self._json(200 if ok else 503, {"ok": ok, "error": "" if ok else out})
         self._json(400, {"error": "orden no válida"})
 
 
 if __name__ == "__main__":
     print("Control TV escuchando en el puerto %d" % PORT, flush=True)
+    # Por si el puente se cerró con el modo teclado activo: restaura el teclado de la TV.
+    threading.Thread(target=keyboard.off, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

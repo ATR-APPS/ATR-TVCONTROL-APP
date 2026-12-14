@@ -90,11 +90,12 @@
   .vol .btn { background: none; }
 
   /* Teclado */
-  .kbd { display: flex; gap: 8px; }
-  .kbd input { flex: 1; min-width: 0; height: 48px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface);
-    color: var(--text); padding: 0 14px; font-size: 16px; outline: none; -webkit-user-select: text; user-select: text; }
-  .kbd input:focus { border-color: #555; }
-  .kbd .btn { height: 48px; width: 52px; flex: none; }
+  .kbd-open { height: 52px; border-radius: 16px; background: var(--surface); display: flex; align-items: center;
+    justify-content: center; gap: 10px; font-size: 15px; transition: transform .1s; }
+  .kbd-open svg { width: 22px; height: 22px; }
+  .kbd-open:active { transform: scale(.97); background: var(--surface-2); }
+  #kbdInput { -webkit-user-select: text; user-select: text; }
+  #kbdSheet .row button { height: 48px; }
 
   /* Hojas modales */
   .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
@@ -170,11 +171,26 @@
     <button class="btn" data-key="volup" data-repeat><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Volumen</button>
   </section>
 
-  <form class="kbd" id="kbdForm" autocomplete="off">
-    <input id="kbdInput" type="text" placeholder="Escribir en la TV…" enterkeyhint="send" autocapitalize="off" autocorrect="off" spellcheck="false">
-    <button class="btn" type="button" data-key="del" data-repeat aria-label="Borrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M17 9l-5 6M12 9l5 6"/></svg></button>
-  </form>
+  <button class="kbd-open" id="kbdOpen">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
+    Escribir en la TV
+  </button>
 </main>
+
+<!-- Teclado del teléfono -->
+<div class="sheet" id="kbdSheet">
+  <form class="card" id="kbdForm" autocomplete="off">
+    <h2>Escribiendo en la TV</h2>
+    <p>Lo que escribas aparece en la TV mientras escribes. Sin acentos ni ñ.</p>
+    <input id="kbdInput" type="text" placeholder="Toca aquí para escribir" enterkeyhint="search"
+      autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+    <div class="row">
+      <button class="secondary" type="button" id="kbdDel">Borrar</button>
+      <button class="secondary" type="submit">Enter</button>
+    </div>
+    <button class="primary" type="button" id="kbdDone">Listo</button>
+  </form>
+</div>
 
 <!-- PIN / ajustes -->
 <div class="sheet" id="setupSheet">
@@ -256,9 +272,10 @@
     try {
       const s = await api('/api/status');
       setOnline(true, s.app ? `Abierto: ${s.app}` : 'Conectado');
+      onTvKeyboard(!!s.keyboard);
     } catch { setOnline(false, 'Sin conexión'); }
   }
-  setInterval(refreshStatus, 6000);
+  setInterval(refreshStatus, 3000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) connect(); });
 
   function showOffline() {
@@ -327,14 +344,57 @@
       api('/api/app', { app: el.dataset.app }).then(() => setTimeout(refreshStatus, 2500)).catch(() => {});
     }));
 
+  // ---- teclado del teléfono: lo que se escribe llega en vivo a la TV ----
+  const kbd = $('kbdInput');
+  let sent = '';                 // lo que la TV ya tiene escrito desde que se abrió el panel
+  let queue = Promise.resolve();
+  let kbdOpen = false, kbdDismissed = false;
+  const plain = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7e]/g, '');
+  const enqueue = (fn) => (queue = queue.then(fn).catch(() => {}));
+
+  function syncText() {
+    const now = plain(kbd.value);
+    let i = 0;
+    while (i < now.length && i < sent.length && now[i] === sent[i]) i++;
+    const dels = sent.length - i, add = now.slice(i);
+    sent = now;
+    if (dels) enqueue(() => api('/api/key', { key: 'del', times: dels }));
+    if (add) enqueue(() => api('/api/type', { text: add }));
+  }
+  kbd.addEventListener('input', syncText);
+
+  function openKbd(auto) {
+    if (kbdOpen) return;
+    kbdOpen = true; sent = ''; kbd.value = '';
+    $('kbdSheet').classList.add('show');
+    enqueue(() => api('/api/kbd', { on: true }));
+    if (!auto) setTimeout(() => kbd.focus(), 50);
+  }
+  function closeKbd() {
+    kbdOpen = false; kbd.blur();
+    $('kbdSheet').classList.remove('show');
+    enqueue(() => api('/api/kbd', { on: false }));
+  }
+  $('kbdOpen').onclick = () => { buzz(); openKbd(false); };
+  $('kbdDone').onclick = () => { kbdDismissed = true; closeKbd(); };
+  $('kbdDel').addEventListener('pointerdown', (e) => {
+    e.preventDefault();   // no cierra el teclado del teléfono
+    buzz();
+    if (kbd.value) { kbd.value = kbd.value.slice(0, -1); syncText(); }
+    else enqueue(() => api('/api/key', { key: 'del' }));
+  });
   $('kbdForm').addEventListener('submit', (e) => {
     e.preventDefault();
-    const text = $('kbdInput').value;
-    if (!text) return send('enter');
     buzz();
-    api('/api/text', { text }).catch(() => {});
-    $('kbdInput').value = '';
+    enqueue(() => api('/api/key', { key: 'enter' }));
+    sent = ''; kbd.value = '';
   });
+
+  // La TV mostró su teclado (entraste a un recuadro de texto): abre el panel solo.
+  function onTvKeyboard(shown) {
+    if (shown && !kbdOpen && !kbdDismissed) openKbd(true);
+    if (!shown) kbdDismissed = false;
+  }
 
   // ---- modo touchpad ----
   function setMode(mode) {
