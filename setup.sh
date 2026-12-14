@@ -39,7 +39,7 @@ pkill -f "python server.py" 2>/dev/null || true
 pkill -f "tvcontrol.sh" 2>/dev/null || true
 nohup sh "$HOME/.termux/boot/tvcontrol.sh" >/dev/null 2>&1 &
 
-IP=$(ip -4 addr show wlan0 2>/dev/null | grep -oE 'inet [0-9.]+' | cut -d' ' -f2)
+IP=$(python -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('10.255.255.255', 1)); print(s.getsockname()[0])" 2>/dev/null)
 echo
 echo "================================================"
 echo "  Control TV listo"
