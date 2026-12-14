@@ -28,6 +28,22 @@ done
 EOF
 chmod +x "$HOME/.termux/boot/tvcontrol.sh"
 
+# El firmware de TCL detiene Termux:Boot al encender, así que Projectivy abre Termux
+# al encender o reanudar la TV: este bloque levanta el puente y cierra Termux solo.
+# Para usar Termux a mano, crea antes (por ADB) el archivo /data/local/tmp/tvc-mantenimiento
+BASHRC="$HOME/.bashrc"
+touch "$BASHRC"
+sed -i '/# >>> control-tv >>>/,/# <<< control-tv <<</d' "$BASHRC"
+cat >> "$BASHRC" <<'EOF'
+# >>> control-tv >>>
+if [ ! -e /data/local/tmp/tvc-mantenimiento ]; then
+  pgrep -f "python server.py" >/dev/null || (setsid nohup sh "$HOME/.termux/boot/tvcontrol.sh" >/dev/null 2>&1 &)
+  sleep 1
+  exit
+fi
+# <<< control-tv <<<
+EOF
+
 echo "== 4/4 Conectando con la TV. ACEPTA el aviso de depuracion en pantalla (Permitir siempre)."
 adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
 for i in $(seq 1 60); do
