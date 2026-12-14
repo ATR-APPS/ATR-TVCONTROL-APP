@@ -32,9 +32,11 @@ with open(os.path.join(BASE_DIR, "pin")) as f:
     PIN = f.read().strip()
 
 # Códigos de tecla de Linux (input-event-codes.h) que Android traduce con Generic.kl
+# Códigos de Linux para "virtual-search" (/dev/input/event4), que usa Generic.kl.
+# (sim-kb usa el mapa del control de TCL, sin letras ni teclas multimedia.)
 KEYS = {
     "up": 103, "down": 108, "left": 105, "right": 106,
-    "ok": 28,             # KEY_ENTER: la TV ignora KEY_SELECT del teclado virtual
+    "ok": 353,            # KEY_SELECT -> DPAD_CENTER
     "back": 158,          # KEY_BACK
     "home": 172,          # KEY_HOMEPAGE -> HOME
     "menu": 139,          # KEY_MENU
@@ -63,8 +65,8 @@ APP_NAMES = {
 
 TV_IME = "com.tcl.inputmethod.international/.T_IME"
 
-# Carácter -> (tecla de Linux, con Shift). Distribución US: mientras se escribe desde el
-# teléfono se desactiva el teclado de TCL, que reinterpreta las teclas en español.
+# Carácter -> (tecla de Linux, con Shift), para "sim-mouse" (event3): teclado completo con
+# Generic.kl/US. Mientras se escribe desde el teléfono se desactiva el teclado de TCL.
 CHARS = {" ": (57, False)}
 for _row, _start in (("1234567890", 2), ("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     for _i, _ch in enumerate(_row):
@@ -118,7 +120,8 @@ class Shell:
         self.lock = threading.Lock()
         self.proc = None
         self.lines = None
-        self.evdev = None
+        self.evdev = None      # teclas del control
+        self.typedev = None    # teclado para escribir
         self.count = 0
         self.last_error = ""
 
@@ -139,10 +142,12 @@ class Shell:
             raise RuntimeError("ADB no autorizado (%s): acepta el aviso en la TV" % (state or "sin conexión"))
         if self.evdev is None:
             out = adb("shell", "getevent -pl", timeout=15).stdout
-            m = re.search(r'add device \d+: (\S+)\s+name:\s+"sim-kb"', out)
-            if not m:
-                raise RuntimeError("No encontré el teclado virtual sim-kb")
-            self.evdev = m.group(1)
+            devs = dict((name, path) for path, name in
+                        re.findall(r'add device \d+: (\S+)\s+name:\s+"([^"]+)"', out))
+            if "virtual-search" not in devs or "sim-mouse" not in devs:
+                raise RuntimeError("No encontré los dispositivos de entrada virtuales de la TV")
+            self.typedev = devs["sim-mouse"]
+            self.evdev = devs["virtual-search"]
             for name, code in KEYS.items():
                 KEY_CMDS[name] = "printf '%s' > %s" % (key_bytes(code), self.evdev)
         self.proc = subprocess.Popen(
@@ -252,7 +257,7 @@ class Keyboard:
         for ch in text:
             if ch in CHARS:
                 code, shift = CHARS[ch]
-                cmds.append("printf '%s' > %s" % (key_bytes(code, shift), shell.evdev))
+                cmds.append("printf '%s' > %s" % (key_bytes(code, shift), shell.typedev))
         if not cmds:
             return True, ""
         return shell.run("; ".join(cmds), timeout=10)
