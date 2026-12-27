@@ -263,11 +263,18 @@
   // Pide al navegador que no borre estos datos cuando le falte espacio.
   const keepStorage = () => { try { navigator.storage.persist().catch(() => {}); } catch { /* sin soporte */ } };
 
+  /** Si el navegador no deja guardar nada, el PIN queda en la dirección y en el acceso directo. */
+  function pinInUrl() {
+    history.replaceState(null, '', `${location.pathname}#pin=${cfg.pin}`);
+    const m = document.querySelector('link[rel=manifest]');
+    if (m) m.remove();   // sin manifiesto, el acceso directo usa esta dirección tal cual
+  }
+
   // El enlace "abrir desde la red local" trae el PIN tras el # (esa parte no viaja por la red).
   const handed = isLocal && /^#pin=(\d{6})$/.exec(location.hash);
   if (handed) {
-    if (!cfg.pin) { cfg.pin = handed[1]; save(); }
-    history.replaceState(null, '', location.pathname);
+    if (!cfg.pin) cfg.pin = handed[1];
+    save().then((why) => why ? pinInUrl() : history.replaceState(null, '', location.pathname));
   }
 
   // ---- peticiones ----
@@ -481,7 +488,10 @@
     $('setupSheet').classList.remove('show');
     setState('wait', 'Conectando…');
     kick();
-    if (why) alert(`Puedes usar el control, pero Chrome no deja guardar el PIN en este teléfono (${why}).\n\nRevisa: Chrome > Configuración > Configuración de sitios > Datos de sitios en el dispositivo, y que haya espacio libre.`);
+    if (why && isLocal) {
+      pinInUrl();
+      alert(`Listo. Este navegador no deja guardar datos (${why}), así que el PIN quedó en la dirección de esta página.\n\nPara no escribirlo otra vez, agrégala ahora a la pantalla de inicio y ábrela siempre desde ahí.`);
+    } else if (why) alert(`Puedes usar el control, pero Chrome no deja guardar el PIN en este teléfono (${why}).\n\nRevisa: Chrome > Configuración > Configuración de sitios > Datos de sitios en el dispositivo, y que haya espacio libre.`);
   });
   $('closeSetup').onclick = () => $('setupSheet').classList.remove('show');
   $('settingsBtn').onclick = () => showSetup('');
