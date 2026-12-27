@@ -29,5 +29,13 @@ Para actualizar, vuelve a correr `bash setup.sh`; el PIN se conserva.
 
 ## Uso
 
-- **Android (Chrome):** abre la página de GitHub Pages y acepta el permiso de "dispositivos de tu red local". Si no aparece, usa el enlace a la red local.
-- **iPhone:** abre `http://IP-DE-LA-TV:8765` en Safari y agrégala a la pantalla de inicio (Safari no permite que una página HTTPS hable con equipos de la red local).
+- **Android (Chrome):** abre la página de GitHub Pages, acepta el permiso de "dispositivos de tu red local" e instálala (menú > Instalar app).
+- **iPhone:** abre `http://IP-DE-LA-TV:8765` en Safari y agrégala a la pantalla de inicio (Safari no permite que una página HTTPS hable con equipos de la red local). La app instalada pide el PIN una vez.
+
+## Conexión
+
+- El PIN y la IP quedan guardados en el teléfono; un corte de conexión no los borra.
+- La app se reconecta sola. En Android, si la TV cambió de IP o de red, la busca y guarda la nueva (hasta ~20 s por red).
+- En iPhone la app depende de la IP con que se instaló: reserva esa IP para la TV en el router (DHCP estático).
+- Si aparece "Sin conexión" con la TV encendida, el puente está cerrado: abre Termux en la TV.
+- El firmware de TCL fuerza el cierre de Termux. Un vigilante (`tvc-guard.sh`, lanzado por ADB fuera de Termux) lo vuelve a abrir en unos 30 s. No sobrevive a un reinicio completo de la TV: si después de uno no conecta, abre Termux una vez.
