@@ -232,7 +232,34 @@
   const cfg = { ip: '192.168.1.72', nets: [], pin: '', mode: 'buttons', linked: false };
   try { Object.assign(cfg, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* dato dañado: usa los de fábrica */ }
   if (!Array.isArray(cfg.nets)) cfg.nets = [];
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(cfg)); return true; } catch { return false; } };
+  // Se guarda en dos sitios: localStorage puede estar lleno (lo comparten todas las páginas del
+  // mismo dominio) e IndexedDB tiene su propio espacio. Basta con que uno funcione.
+  const idb = (mode, use) => new Promise((resolve, reject) => {
+    const open = indexedDB.open(KEY, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('cfg');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('cfg', mode), req = use(tx.objectStore('cfg'));
+      tx.oncomplete = () => { db.close(); resolve(req.result); };
+      tx.onabort = tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  });
+  /** Devuelve '' si quedó guardado, o el motivo por el que el navegador no lo permitió. */
+  async function save() {
+    const data = JSON.stringify(cfg);
+    let local = '', db = '';
+    try { localStorage.setItem(KEY, data); } catch (e) {
+      local = e.name;
+      try { localStorage.removeItem(KEY); } catch { /* que no quede una copia vieja */ }
+    }
+    try { await idb('readwrite', (s) => s.put(data, 'cfg')); } catch (e) { db = (e && e.name) || 'error'; }
+    return local && db ? `${local}/${db}` : '';
+  }
+  async function loadBackup() {
+    if (cfg.pin) return;
+    try { Object.assign(cfg, JSON.parse(await idb('readonly', (s) => s.get('cfg')) || '{}')); } catch { /* sin copia */ }
+    if (!Array.isArray(cfg.nets)) cfg.nets = [];
+  }
   // Pide al navegador que no borre estos datos cuando le falte espacio.
   const keepStorage = () => { try { navigator.storage.persist().catch(() => {}); } catch { /* sin soporte */ } };
 
@@ -448,12 +475,13 @@
     } catch { /* la TV no contesta: se guarda igual y el ciclo de conexión sigue intentando */
     } finally { btn.disabled = false; btn.textContent = 'Conectar'; }
     cfg.pin = pin; cfg.ip = ip;
-    if (!save()) { err.textContent = 'El navegador no deja guardar datos. ¿Estás en modo incógnito?'; return; }
+    const why = await save();   // aunque no se pueda guardar, se conecta igual
     keepStorage();
     pinBad = false; misses = 1; searched = false; warned = false;
     $('setupSheet').classList.remove('show');
     setState('wait', 'Conectando…');
     kick();
+    if (why) alert(`Puedes usar el control, pero Chrome no deja guardar el PIN en este teléfono (${why}).\n\nRevisa: Chrome > Configuración > Configuración de sitios > Datos de sitios en el dispositivo, y que haya espacio libre.`);
   });
   $('closeSetup').onclick = () => $('setupSheet').classList.remove('show');
   $('settingsBtn').onclick = () => showSetup('');
@@ -576,14 +604,14 @@
 
   // ---- modo touchpad ----
   function setMode(mode) {
-    cfg.mode = mode; save();
+    cfg.mode = mode;
     $('modeButtons').classList.toggle('active', mode === 'buttons');
     $('modeTouch').classList.toggle('active', mode === 'touch');
     $('dpadView').classList.toggle('hidden', mode !== 'buttons');
     $('touchView').classList.toggle('hidden', mode !== 'touch');
   }
-  $('modeButtons').onclick = () => setMode('buttons');
-  $('modeTouch').onclick = () => setMode('touch');
+  $('modeButtons').onclick = () => { setMode('buttons'); save(); };
+  $('modeTouch').onclick = () => { setMode('touch'); save(); };
   setMode(cfg.mode);
 
   const pad = $('touchView');
@@ -614,8 +642,11 @@
 
   // ---- inicio ----
   if (!isLocal && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  if (cfg.pin) { keepStorage(); kick(); }
-  else { setState('', 'Sin configurar'); if (blocked) showOffline(); else showSetup(''); }
+  loadBackup().then(() => {
+    setMode(cfg.mode);
+    if (cfg.pin) { keepStorage(); kick(); }
+    else { setState('', 'Sin configurar'); if (blocked) showOffline(); else showSetup(''); }
+  });
 })();
 </script>
 </body>

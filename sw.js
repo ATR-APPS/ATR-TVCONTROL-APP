@@ -1,6 +1,6 @@
 // Guarda la página en el teléfono para que la app instalada abra al instante, aun sin internet.
 // Solo toca archivos de esta página: las órdenes a la TV nunca pasan por aquí.
-const CACHE = 'controltv-v2';
+const CACHE = 'controltv-v3';
 const FILES = ['./', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
